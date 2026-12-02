@@ -1,36 +1,49 @@
 <?php
-declare(strict_types=1);
-require __DIR__ . '/lib/bootstrap.php';
-require __DIR__ . '/lib/rules.php';
-require __DIR__ . '/lib/BananaApi.php';
+/*
+ * GET api/puzzle.php
+ * Gets a Banana API puzzle. The solution stays in the session; only the image is sent.
+ * An open puzzle is returned again after a refresh, so refreshing can't skip a hard puzzle.
+ */
+require __DIR__ . '/../Controller/config.php';
+require __DIR__ . '/../Controller/BananaApi.php';
 
-require_method('POST');
-require_csrf();
-require_login();
+requireApiLogin();
 
 $game = $_SESSION['game'] ?? null;
-if (!$game) fail('No active game', 409);
-
-unset($_SESSION['puzzle']);
-
-try {
-    $puzzle = (new BananaApi(env('BANANA_API_URL'), env('CA_BUNDLE')))->fetchPuzzle();
-} catch (RuntimeException $e) {
-    error_log('[banana] ' . $e->getMessage());
-    fail('Aww, the Mystery Box was empty! Keep catching — another one will drop soon.', 502);
+if (!$game || $game['won'] || $game['lives'] <= 0) {
+    jsonResponse(['error' => 'No active game'], 409);
+}
+if (time() > $game['deadline']) {
+    jsonResponse(['error' => "Time's up!", 'timeUp' => true], 409);
 }
 
-$seconds = DIFFICULTIES[$game['difficulty']]['puzzleSeconds'];
-$id = bin2hex(random_bytes(8));
+// showAnswer tells the page to call GET api/answer.php (demo mode)
+function puzzleResponse($puzzle)
+{
+    return ['image' => $puzzle['image'], 'showAnswer' => env('SHOW_ANSWER') === 'true'];
+}
+
+if (!empty($_SESSION['puzzle']['open'])) {
+    jsonResponse(puzzleResponse($_SESSION['puzzle']));
+}
+
+$api = new BananaApi(
+    env('BANANA_API_URL', 'https://marcconrad.com/uob/banana/api.php?out=json&base64=yes'),
+    8,
+    __DIR__ . '/../certs/cacert.pem'
+);
+
+try {
+    $puzzle = $api->fetchPuzzle();
+} catch (RuntimeException $ex) {
+    error_log($ex->getMessage());
+    jsonResponse(['error' => 'Puzzle unavailable, please try again'], 502);
+}
+
 $_SESSION['puzzle'] = [
-    'id'        => $id,
-    'game_id'   => $game['id'],
-    'solution'  => $puzzle['solution'],
-    'issued_at' => microtime(true),
-    'deadline'  => microtime(true) + $seconds + 10,
+    'answer' => $puzzle['solution'],
+    'image'  => $puzzle['image'],
+    'open'   => true,
 ];
 
-$out = ['puzzle_id' => $id, 'image' => $puzzle['image'], 'seconds' => $seconds];
-// Viva/demo mode only (SHOW_ANSWER=1 in .env): reveal the answer so it can be demonstrated.
-if (env('SHOW_ANSWER') === '1') $out['answer_hint'] = $puzzle['solution'];
-json_out($out);
+jsonResponse(puzzleResponse($_SESSION['puzzle']));

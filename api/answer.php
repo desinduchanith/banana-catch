@@ -1,42 +1,68 @@
 <?php
-declare(strict_types=1);
-require __DIR__ . '/lib/bootstrap.php';
-require __DIR__ . '/lib/rules.php';
+/*
+ * GET  api/answer.php            demo mode (SHOW_ANSWER=true): the open puzzle's answer, visible in the Network tab
+ * POST api/answer.php {answer}   checks the answer: correct = step forward, wrong = step back and one life lost.
+ *                                Each puzzle can only be answered once.
+ */
+require __DIR__ . '/../Controller/config.php';
 
-require_method('POST');
-require_csrf();
-require_login();
+requireApiLogin();
 
-$in = body();
-$puzzle = $_SESSION['puzzle'] ?? null;
 $game = $_SESSION['game'] ?? null;
-
-if (!$game || !$puzzle || !hash_equals($puzzle['id'], (string)($in['puzzle_id'] ?? ''))
-    || $puzzle['game_id'] !== $game['id']) {
-    fail('No matching open puzzle', 409);
+if (!$game || $game['won'] || $game['lives'] <= 0 || empty($_SESSION['puzzle']['open'])) {
+    jsonResponse(['error' => 'No active puzzle'], 409);
 }
 
-// Close the puzzle before anything else so it can never be scored twice.
-unset($_SESSION['puzzle']);
-$now = microtime(true);
-$_SESSION['game']['puzzle_seconds'] += (int)round($now - $puzzle['issued_at']);
-
-if (!empty($in['abandon']) && $now - $puzzle['issued_at'] < 15) {
-    json_out(['abandoned' => true, 'puzzle_points' => $_SESSION['game']['puzzle_points']]);
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    if (env('SHOW_ANSWER') !== 'true') {
+        jsonResponse(['error' => 'Answer is hidden (SHOW_ANSWER=false)'], 403);
+    }
+    jsonResponse(['answer' => $_SESSION['puzzle']['answer']]);
 }
 
-$timedOut = $now > $puzzle['deadline'];
-$answer = filter_var($in['answer'] ?? null, FILTER_VALIDATE_INT);
-$correct = !$timedOut && $answer !== false && $answer === $puzzle['solution'];
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    jsonResponse(['error' => 'GET or POST required'], 405);
+}
+requireApiCsrf();
 
-$result = ['correct' => $correct, 'timed_out' => $timedOut];
+if (!empty($game['pausedAt'])) {
+    jsonResponse(['error' => 'The game is paused'], 409);
+}
+if (time() > $game['deadline']) {
+    jsonResponse(['error' => "Time's up!", 'timeUp' => true], 409);
+}
 
+$input = json_decode(file_get_contents('php://input'), true) ?? [];
+$value = filter_var($input['answer'] ?? null, FILTER_VALIDATE_INT);
+if ($value === false) {
+    jsonResponse(['error' => 'Enter a whole number'], 422);
+}
+
+$solution = $_SESSION['puzzle']['answer'];
+$correct = ($value === $solution);
+$_SESSION['puzzle']['open'] = false; // close the puzzle
+
+$steps = DIFFICULTIES[$game['difficulty']]['steps'];
 if ($correct) {
-    $bonus = DIFFICULTIES[$game['difficulty']]['puzzleBonus'];
-    $_SESSION['game']['puzzle_points'] += $bonus;
-
-    $result['bonus'] = $bonus;
+    $game['position'] = min($steps, $game['position'] + 1);
+    $game['correct']++;
+} else {
+    $game['position'] = max(0, $game['position'] - 1);
+    $game['lives']--; // when lives reach 0 the game is lost
 }
 
-$result['puzzle_points'] = $_SESSION['game']['puzzle_points'];
-json_out($result);
+if ($game['position'] >= $steps) {
+    $game['won'] = true;
+    $game['finishedAt'] = time();
+}
+$_SESSION['game'] = $game;
+
+jsonResponse([
+    'correct'  => $correct,
+    'position' => $game['position'],
+    'won'      => $game['won'],
+    'lives'    => $game['lives'],
+    'lost'     => $game['lives'] <= 0,
+    'score'    => $game['correct'] * POINTS_PER_CORRECT,
+    'timeLeft' => gameTimeLeft($game),
+]);
