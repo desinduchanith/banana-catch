@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 130 120">
+  <defs>
+    <g id="banana">
+      <path d="M0 0 C 4 48, 40 70, 72 54 C 77 52, 76 44, 70 45 C 42 54, 16 36, 12 -2 Z" fill="#ffd23f" stroke="#c99400" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M9 8 C 14 38, 36 54, 62 50" fill="none" stroke="#f5b800" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="73" cy="49" r="4" fill="#5a3d16"/>
+    </g>
+  </defs>
+  <path d="M40 22 C 38 12, 44 4, 54 2" fill="none" stroke="#6b8e23" stroke-width="7" stroke-linecap="round"/>
+  <g transform="translate(34 18) rotate(30)"><use href="#banana"/></g>
+  <g transform="translate(36 20) rotate(5)"><use href="#banana"/></g>
+  <g transform="translate(38 22) rotate(-20)"><use href="#banana"/></g>
+  <rect x="31" y="14" width="16" height="12" rx="4" fill="#7a5a2a"/>
+</svg>
